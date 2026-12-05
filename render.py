@@ -722,9 +722,7 @@ def render_weather(now, wx, errors, alerts=(), updated=None):
         y += 150
 
         # Next hours: 5 slots, 2 hours apart
-        d.text((M, y), "NEXT HOURS", font=font("Bold", 26), fill=MID)
-        d.line([M + 200, y + 14, W - M, y + 14], fill=BLACK, width=4)
-        y += 14
+        y += 6
         times = [dt.datetime.fromisoformat(t).replace(tzinfo=TZ) for t in hourly["time"]]
         idx = next((i for i, t in enumerate(times) if t >= now.replace(minute=0, second=0, microsecond=0)), 0)
         slots = [idx + 1 + 2 * k for k in range(5) if idx + 1 + 2 * k < len(times)]
