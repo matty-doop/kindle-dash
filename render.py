@@ -710,16 +710,21 @@ def render_weather(now, wx, errors, alerts=(), updated=None):
                  ("Low", f"{round(daily['temperature_2m_min'][0])}°"),
                  ("Feels", f"{round(cur['apparent_temperature'])}°"),
                  ("Wind", f"{round(cur['wind_speed_10m'])} mph")]
-        d.line([M, y, W - M, y], fill=LIGHT, width=2)
+        # White on black band
+        d.rounded_rectangle([M, y, W - M, y + 128], radius=18, fill=BLACK)
         colw = (W - 2 * M) / 4
         for i, (lab, val) in enumerate(tiles):
-            cx = M + colw * i
-            d.text((cx + 6, y + 16), lab, font=font("SemiBold", 32), fill=MID)
-            d.text((cx + 6, y + 54), fit(d, val, font("Bold", 60), colw - 12), font=font("Bold", 60), fill=BLACK)
-        y += 140
+            cx = M + colw * i + colw / 2
+            if i:
+                d.line([M + colw * i, y + 22, M + colw * i, y + 106], fill=MID, width=2)
+            d.text((cx, y + 14), lab, font=font("SemiBold", 32), fill=WHITE, anchor="ma")
+            d.text((cx, y + 52), fit(d, val, font("Bold", 60), colw - 16), font=font("Bold", 60), fill=WHITE, anchor="ma")
+        y += 150
 
         # Next hours: 5 slots, 2 hours apart
-        d.line([M, y, W - M, y], fill=LIGHT, width=2)
+        d.text((M, y), "NEXT HOURS", font=font("Bold", 26), fill=MID)
+        d.line([M + 200, y + 14, W - M, y + 14], fill=BLACK, width=4)
+        y += 14
         times = [dt.datetime.fromisoformat(t).replace(tzinfo=TZ) for t in hourly["time"]]
         idx = next((i for i, t in enumerate(times) if t >= now.replace(minute=0, second=0, microsecond=0)), 0)
         slots = [idx + 1 + 2 * k for k in range(5) if idx + 1 + 2 * k < len(times)]
@@ -733,10 +738,12 @@ def render_weather(now, wx, errors, alerts=(), updated=None):
             p = hourly["precipitation_probability"][i]
             if p and p >= 20:
                 d.text((cx, y + 240), f"{p}%", font=font("SemiBold", 34), fill=MID, anchor="ma")
-        y += 290
+        y += 300
 
         # Next days
-        d.line([M, y, W - M, y], fill=BLACK, width=3)
+        d.text((M, y), "NEXT DAYS", font=font("Bold", 26), fill=MID)
+        d.line([M + 180, y + 14, W - M, y + 14], fill=BLACK, width=4)
+        y += 14
         ndays = min(4, len(daily["time"]) - 1)
         colw = (W - 2 * M) / max(ndays, 1)
         for k in range(1, ndays + 1):
