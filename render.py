@@ -741,21 +741,19 @@ def render_weather(now, wx, errors, alerts=(), updated=None):
         y += 300
 
         # Next days
-        d.text((M, y), "NEXT DAYS", font=font("Bold", 26), fill=MID)
-        d.line([M + 180, y + 14, W - M, y + 14], fill=BLACK, width=4)
-        y += 14
+        d.rounded_rectangle([M, y + 4, W - M, y + 76], radius=16, fill=BLACK)
         ndays = min(4, len(daily["time"]) - 1)
         colw = (W - 2 * M) / max(ndays, 1)
         for k in range(1, ndays + 1):
             cx = M + colw * (k - 1) + colw / 2
             day = dt.date.fromisoformat(daily["time"][k])
-            d.text((cx, y + 18), day.strftime("%a"), font=font("Bold", 46), fill=BLACK, anchor="ma")
-            icon(d, icon_kind(daily["weather_code"][k]), cx, y + 118, 44)
+            d.text((cx, y + 40), day.strftime("%a"), font=font("Bold", 46), fill=WHITE, anchor="mm")
+            icon(d, icon_kind(daily["weather_code"][k]), cx, y + 132, 44)
             hi = f"{round(daily['temperature_2m_max'][k])}°"; lo = f"  {round(daily['temperature_2m_min'][k])}°"
             hf, lf = font("Bold", 56), font("SemiBold", 42)
             x0 = cx - (d.textlength(hi, font=hf) + d.textlength(lo, font=lf)) / 2
-            d.text((x0, y + 236), hi, font=hf, fill=BLACK, anchor="ls")
-            d.text((x0 + d.textlength(hi, font=hf), y + 236), lo, font=lf, fill=MID, anchor="ls")
+            d.text((x0, y + 246), hi, font=hf, fill=BLACK, anchor="ls")
+            d.text((x0 + d.textlength(hi, font=hf), y + 246), lo, font=lf, fill=MID, anchor="ls")
 
     # Footer (the Kindle draws its battery level bottom-right)
     d.line([M, footer_top, W - M, footer_top], fill=LIGHT, width=2)
