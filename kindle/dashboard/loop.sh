@@ -655,6 +655,7 @@ awake_wait() {
   while :; do
     left=$(( end - $(date +%s) ))
     [ "$left" -le 0 ] && break
+    : > /tmp/dashboard.alive                  # watchdog.sh restarts us if this goes stale
     nap=$(( TICK - $(date +%s) % TICK ))      # wake on :00 / :30
     [ "$nap" -gt "$left" ] && nap=$left
     if wait_tap "$nap"; then flip; else tick; fi
@@ -787,6 +788,7 @@ while true; do
   else
     # Leaving the charger: take down the clock/quote before sleeping.
     if [ "$page" != main ] || [ -n "$clock_drawn" ]; then clock_drawn=""; show_main; fi
+    echo $(( $(date +%s) + WAIT + 120 )) > /tmp/dashboard.quiet   # watchdog: expected silence
     suspend_for "$WAIT"
   fi
 done

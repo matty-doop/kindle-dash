@@ -102,5 +102,10 @@ lipc-set-prop com.lab126.powerd flIntensity "$FLINTENSITY" 2>/dev/null
 # 'ondemand' idles at low clock but avoids a Wi-Fi stall seen with 'powersave'.
 echo "${GOVERNOR:-ondemand}" > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
 
+# Watchdog: restarts the loop if it ever stops ticking (one copy only).
+: > /tmp/dashboard.alive
+[ "${WATCHDOG:-1}" = 1 ] && [ -f "$DIR/watchdog.sh" ] && \
+  ( sh "$DIR/watchdog.sh" </dev/null >/dev/null 2>&1 & )
+
 rmdir /tmp/dashboard.starting 2>/dev/null
 exec /bin/sh "$DIR/loop.sh" "$DASH_URL" "${INTERVAL:-300}"   # same pid as in $PIDF
