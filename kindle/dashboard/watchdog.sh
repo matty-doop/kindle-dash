@@ -30,6 +30,7 @@ kids() {
 
 last=$(date +%s)
 restarts=0
+pulse=0
 log "started (stale after ${STALE}s)"
 while :; do
   sleep "$EVERY"
@@ -42,12 +43,19 @@ while :; do
   q=$(cat /tmp/dashboard.quiet 2>/dev/null); [ -n "$q" ] && [ "$now" -lt "$q" ] && continue
   seen=$(date -r "$ALIVE" +%s 2>/dev/null || echo "$now")
   age=$((now - seen))
-  [ "$age" -lt "$STALE" ] && { restarts=0; continue; }
+  if [ "$age" -lt "$STALE" ]; then
+    restarts=0
+    # Hourly pulse: if these keep coming after the loop's lines stop, the loop
+    # hung; if both stop, the whole Kindle froze.
+    [ $((now - pulse)) -ge 3600 ] && { log "ok (last tick ${age}s ago, load $(cut -d' ' -f1 /proc/loadavg))"; pulse=$now; }
+    continue
+  fi
 
   pid=$(cat "$PIDF" 2>/dev/null)
   stuck=$(ps -ef 2>/dev/null | awk -v p="$pid" '$3 == p { printf "%s ", $0 }' | tr -s ' ' | cut -c1-300)
   log "no tick for ${age}s - restarting dashboard (pid $pid; children: ${stuck:-none})"
   log "health: $(awk '/^MemFree|^MemAvailable/ { printf "%s%dM ", $1, $2/1024 }' /proc/meminfo) load=$(cut -d' ' -f1-3 /proc/loadavg)"
+  mkdir -p "$DIR/logs" && { ps -ef; echo; dmesg | tail -80; } > "$DIR/logs/$(date +%Y%m%d-%H%M%S)-stuck.txt" 2>&1
   if [ -n "$pid" ]; then
     for k in $(kids "$pid"); do kill -9 "$k" 2>/dev/null; done
     kill -9 "$pid" 2>/dev/null
