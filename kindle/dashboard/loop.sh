@@ -32,15 +32,20 @@ URL="${1:?usage: loop.sh <url> [interval]}"
 INTERVAL="${2:-300}"
 
 FBINK=""
-for f in /mnt/us/libkh/bin/fbink /mnt/us/koreader/fbink /usr/bin/fbink /usr/local/bin/fbink; do
+for f in /tmp/dash/fbink /mnt/us/libkh/bin/fbink /mnt/us/koreader/fbink /usr/bin/fbink /usr/local/bin/fbink; do
   [ -x "$f" ] && { FBINK=$f; break; }
 done
 EIPS=/usr/sbin/eips
 ETAG=/tmp/dashboard.etag
 PNG=/tmp/dashboard.png
-DIR=/mnt/us/dashboard
+# Everything used while running is copied to RAM by start.sh (RUN_DIR), so a
+# stall on the Kindle's storage can't freeze the clock. The log lives in RAM
+# too and flush.sh copies it to storage in the background every 10 minutes.
+PDIR=/mnt/us/dashboard
+DIR="${RUN_DIR:-$PDIR}"
 ASSETS="$DIR/assets"
-LOG="$DIR/dashboard.log"
+LOG=/tmp/dashboard.log
+flush_log() { [ -f "$DIR/flush.sh" ] && ( sh "$DIR/flush.sh" </dev/null >/dev/null 2>&1 & ); last_flush=$(date +%s); }
 
 # Consecutive failed polls tolerated before we replace the (stale) list with an
 # error screen. Counted in polls, not seconds: ~1 min awake, 4 h at night.
@@ -92,9 +97,6 @@ lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
 
 # Keep the log bounded: past ~256 KB, roll it to image.log.1 (one generation),
 # so an outage's onset survives the reboot that usually follows it.
-if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null)" -gt 262144 ] 2>/dev/null; then
-  mv -f "$LOG" "$LOG.1" 2>/dev/null
-fi
 
 log "image-loop start interval=${INTERVAL}s night=${NIGHT_START}-${NIGHT_END}(+${NIGHT_OFFSET}s) battery=${BATTERY_INTERVAL}/${BATTERY_LOW_INTERVAL}s suspend=${SUSPEND} radio_off=${WIFI_RADIO_OFF} suspend_on_charger=${SUSPEND_ON_CHARGER} tz=${TZ} ssid=${WIFI_SSID:-?} psk=${WIFI_PSK:+set} gw=${GATEWAY:-?} reboot_after=${REBOOT_AFTER_FAILS}"
 
@@ -249,7 +251,7 @@ wifi_diag() {
 # so a long outage cannot rotate away the moment it started; others keep ~6.
 last_logdump=0
 dump_logs() {
-  d="$DIR/logs"; mkdir -p "$d" 2>/dev/null || return 0
+  d="$PDIR/logs"; mkdir -p "$d" 2>/dev/null || return 0
   t=$(date +%Y%m%d-%H%M%S)${1:+-$1}
   { dmesg 2>/dev/null | tail -n 400; } > "$d/$t-dmesg.txt" 2>/dev/null
   tail -n 600 /var/log/messages > "$d/$t-messages.txt" 2>/dev/null
@@ -781,6 +783,7 @@ while true; do
     log "health: $(awk '/^MemFree|^MemAvailable|^Cached/ { printf "%s%dM ", $1, $2/1024 }' /proc/meminfo) load=$(cut -d' ' -f1-3 /proc/loadavg) tmp=$(du -sk /tmp 2>/dev/null | cut -f1)K procs=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)"
     last_hb=$hb_now
   fi
+  [ $(( $(date +%s) - ${last_flush:-0} )) -ge 600 ] && flush_log
   choose_mode
   if [ "$MODE" = "awake" ]; then
     tick

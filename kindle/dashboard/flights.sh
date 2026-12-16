@@ -11,7 +11,7 @@ FL_OPS="${FL_OPS:-UAL SKW GJS RPA UCA ASH}"    # United + United Express operato
 # Hubs our inbound flights come from (lat,lon,code). Their departure areas are
 # scanned so SCE-bound flights can be followed from takeoff.
 FL_ORIGINS="${FL_ORIGINS:-41.9786,-87.9048,ORD 38.9445,-77.4558,IAD}"
-FL_ROUTES="$DIR/routes.txt"                    # route cache, kept across restarts
+FL_ROUTES="${PDIR:-$DIR}/routes.txt"                    # route cache, kept across restarts
 FL_WIDE_NM="${FL_WIDE_NM:-150}"                # wide scan radius for inbound flights
 FL_OPS_RE=$(echo "$FL_OPS" | sed 's/  */|/g')
 

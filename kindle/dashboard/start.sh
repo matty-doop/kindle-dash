@@ -102,10 +102,22 @@ lipc-set-prop com.lab126.powerd flIntensity "$FLINTENSITY" 2>/dev/null
 # 'ondemand' idles at low clock but avoids a Wi-Fi stall seen with 'powersave'.
 echo "${GOVERNOR:-ondemand}" > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
 
+# Run from RAM: copy scripts, fonts, images and fbink to /tmp/dash so the
+# minute-by-minute work never touches the Kindle's storage.
+RUN=/tmp/dash
+mkdir -p "$RUN"
+cp -f "$DIR"/*.sh "$DIR"/*.awk "$RUN"/ 2>/dev/null
+cp -rf "$DIR/fonts" "$DIR/assets" "$RUN"/ 2>/dev/null
+[ -x "$RUN/fbink" ] || cp -f /mnt/us/libkh/bin/fbink "$RUN/fbink" 2>/dev/null
+chmod +x "$RUN/fbink" 2>/dev/null
+[ -f "$RUN/loop.sh" ] || RUN=$DIR      # copy failed (no space?): run from storage
+export RUN_DIR=$RUN
+echo "$(date) running from $RUN ($(du -sk "$RUN" 2>/dev/null | cut -f1)K)" >> "$LOG"
+
 # Watchdog: restarts the loop if it ever stops ticking (one copy only).
 : > /tmp/dashboard.alive
-[ "${WATCHDOG:-1}" = 1 ] && [ -f "$DIR/watchdog.sh" ] && \
-  ( sh "$DIR/watchdog.sh" </dev/null >/dev/null 2>&1 & )
+[ "${WATCHDOG:-1}" = 1 ] && [ -f "$RUN/watchdog.sh" ] && \
+  ( sh "$RUN/watchdog.sh" </dev/null >/dev/null 2>&1 & )
 
 rmdir /tmp/dashboard.starting 2>/dev/null
-exec /bin/sh "$DIR/loop.sh" "$DASH_URL" "${INTERVAL:-300}"   # same pid as in $PIDF
+exec /bin/sh "$RUN/loop.sh" "$DASH_URL" "${INTERVAL:-300}"   # same pid as in $PIDF
