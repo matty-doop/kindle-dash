@@ -22,6 +22,35 @@ echo $$ > "$WDPID"
 
 log() { echo "$(date) watchdog: $*" >> "$LOG"; }
 
+# Hardware reset timer (i.MX watchdog). If the whole Kindle freezes, nothing
+# here can run, so the chip's own timer reboots it (~60 s), and autostart
+# brings the dashboard back. A small feeder pets the timer every 5 s, but
+# only while this script's main loop is still moving (BEAT), so a userspace
+# freeze counts too. Uses uptime, not the clock, so a clock fix can't trip it. Set HW_WATCHDOG=0 in config.sh to turn it off.
+BEAT=/tmp/dashboard-wd.beat
+beat() { cut -d. -f1 /proc/uptime > "$BEAT"; }
+beat
+if [ "${HW_WATCHDOG:-1}" = 1 ] && [ -c /dev/watchdog ]; then
+  (
+    trap '' HUP TERM INT
+    exec 3>/dev/watchdog || exit 1
+    while :; do
+      b=$(cat "$BEAT" 2>/dev/null); u=$(cut -d. -f1 /proc/uptime)
+      [ $(( u - ${b:-0} )) -lt 300 ] && printf . >&3
+      sleep 5
+    done
+  ) 2>/dev/null &
+  feeder=$!
+  sleep 2
+  if kill -0 "$feeder" 2>/dev/null; then
+    log "hardware reset timer armed (feeder pid $feeder)"
+  else
+    log "hardware reset timer unavailable (/dev/watchdog busy or not permitted)"
+  fi
+else
+  log "hardware reset timer off (HW_WATCHDOG=${HW_WATCHDOG:-1}, /dev/watchdog $( [ -c /dev/watchdog ] && echo present || echo missing))"
+fi
+
 # All descendants of a pid (busybox has no pgrep -P everywhere).
 kids() {
   for s in /proc/[0-9]*/stat; do
@@ -35,6 +64,7 @@ pulse=0
 log "started (stale after ${STALE}s)"
 while :; do
   sleep "$EVERY"
+  beat
   now=$(date +%s)
   gap=$((now - last)); last=$now
   # We were suspended or the clock jumped: give the loop a fresh start.
@@ -69,7 +99,7 @@ while :; do
     # back to the normal Kindle home screen (tap Start Dashboard).
     log "still stuck after 3 restarts - rebooting"
     sh "$RUN/flush.sh" </dev/null >/dev/null 2>&1 &
-    sleep 20; reboot; sleep 60
+    sleep 20; beat; reboot; sleep 60
   fi
   touch "$ALIVE"
   sh "$RUN/flush.sh" </dev/null >/dev/null 2>&1 &
@@ -77,5 +107,6 @@ while :; do
   # Back off if it keeps getting stuck: 3, 6, 12... min, capped at 30.
   b=$((STALE * (1 << (restarts > 4 ? 4 : restarts - 1))))
   [ "$b" -gt 1800 ] && b=1800
-  sleep "$b"; last=$(date +%s)
+  while [ "$b" -gt 0 ]; do sleep 30; beat; b=$((b - 30)); done
+  last=$(date +%s)
 done

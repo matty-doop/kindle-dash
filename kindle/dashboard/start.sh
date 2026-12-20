@@ -4,8 +4,10 @@
 #
 # Adapted from dalager/kindle-todo boot-image.sh (MIT License, (c) 2026 Christian Dalager).
 #
-# TO EXIT: hold the power button ~40 seconds until the Kindle restarts.
-# Nothing auto-starts on boot, so a restart returns the normal Kindle UI.
+# TO EXIT: hold the power button ~40 seconds until the Kindle restarts, then
+# tap the screen during the 60-second "Dashboard starts in..." countdown.
+# Autostart: installs /etc/upstart/dashboard-autostart.conf (see autostart.sh).
+# Put a file named NOAUTOSTART in this folder to remove it on the next start.
 
 DIR=/mnt/us/dashboard
 LOG="$DIR/dashboard.log"
@@ -31,6 +33,21 @@ if [ -f "$DIR/DISABLE" ]; then
   echo "$(date) DISABLE present - not starting" >> "$LOG"
   rmdir /tmp/dashboard.starting 2>/dev/null
   exit 0
+fi
+
+# Autostart after boot: install (or remove) the small upstart job. This is the
+# only change outside /mnt/us; the root filesystem is made writable just for it.
+CONF=/etc/upstart/dashboard-autostart.conf
+if [ -f "$DIR/NOAUTOSTART" ]; then
+  if [ -f "$CONF" ]; then
+    mntroot rw >/dev/null 2>&1; rm -f "$CONF"; mntroot ro >/dev/null 2>&1
+    echo "$(date) autostart removed (NOAUTOSTART)" >> "$LOG"
+  fi
+elif [ -f "$DIR/autostart.conf" ] && ! tr -d '\r' < "$DIR/autostart.conf" | cmp -s - "$CONF" 2>/dev/null; then
+  mntroot rw >/dev/null 2>&1
+  tr -d '\r' < "$DIR/autostart.conf" > "$CONF" 2>/dev/null; rc=$?
+  mntroot ro >/dev/null 2>&1
+  echo "$(date) autostart installed at $CONF (rc=$rc)" >> "$LOG"
 fi
 
 # Strip Windows line endings (Notepad) so values like DASH_URL don't end in \r.
