@@ -786,9 +786,12 @@ while true; do
   [ $(( $(date +%s) - ${last_flush:-0} )) -ge 600 ] && flush_log
   choose_mode
   if [ "$MODE" = "awake" ]; then
+    # Hold a kernel wake lock on the charger so nothing else can suspend us.
+    [ -w /sys/power/wake_lock ] && echo dashboard 2>/dev/null > /sys/power/wake_lock
     tick
     awake_wait "$WAIT"
   else
+    [ -w /sys/power/wake_unlock ] && echo dashboard 2>/dev/null > /sys/power/wake_unlock
     # Leaving the charger: take down the clock/quote before sleeping.
     if [ "$page" != main ] || [ -n "$clock_drawn" ]; then clock_drawn=""; show_main; fi
     echo $(( $(date +%s) + WAIT + 120 )) > /tmp/dashboard.quiet   # watchdog: expected silence

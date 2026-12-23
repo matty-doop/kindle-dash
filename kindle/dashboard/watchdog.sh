@@ -22,18 +22,24 @@ echo $$ > "$WDPID"
 
 log() { echo "$(date) watchdog: $*" >> "$LOG"; }
 
-# Hardware reset timer (i.MX watchdog). If the whole Kindle freezes, nothing
-# here can run, so the chip's own timer reboots it (~60 s), and autostart
-# brings the dashboard back. A small feeder pets the timer every 5 s, but
-# only while this script's main loop is still moving (BEAT), so a userspace
-# freeze counts too. Uses uptime, not the clock, so a clock fix can't trip it. Set HW_WATCHDOG=0 in config.sh to turn it off.
+# Freeze recovery, part 1: hardware reset timer, on Kindles that expose one
+# (this PW4 has no /dev/watchdog; try the usual drivers first). A feeder pets
+# it every 5 s, but only while this script's main loop is moving (BEAT, in
+# uptime seconds so a clock fix can't trip it). HW_WATCHDOG=0 turns it off.
+WDEV=/dev/watchdog
+if [ ! -c "$WDEV" ]; then
+  modprobe imx2_wdt 2>/dev/null || modprobe softdog 2>/dev/null
+  if [ ! -c "$WDEV" ] && grep -q "130 watchdog" /proc/misc 2>/dev/null; then
+    WDEV=/tmp/watchdog.dev; [ -c "$WDEV" ] || mknod "$WDEV" c 10 130 2>/dev/null
+  fi
+fi
 BEAT=/tmp/dashboard-wd.beat
 beat() { cut -d. -f1 /proc/uptime > "$BEAT"; }
 beat
-if [ "${HW_WATCHDOG:-1}" = 1 ] && [ -c /dev/watchdog ]; then
+if [ "${HW_WATCHDOG:-1}" = 1 ] && [ -c "$WDEV" ]; then
   (
     trap '' HUP TERM INT
-    exec 3>/dev/watchdog || exit 1
+    exec 3>"$WDEV" || exit 1
     while :; do
       b=$(cat "$BEAT" 2>/dev/null); u=$(cut -d. -f1 /proc/uptime)
       [ $(( u - ${b:-0} )) -lt 300 ] && printf . >&3
@@ -48,8 +54,45 @@ if [ "${HW_WATCHDOG:-1}" = 1 ] && [ -c /dev/watchdog ]; then
     log "hardware reset timer unavailable (/dev/watchdog busy or not permitted)"
   fi
 else
-  log "hardware reset timer off (HW_WATCHDOG=${HW_WATCHDOG:-1}, /dev/watchdog $( [ -c /dev/watchdog ] && echo present || echo missing))"
+  log "hardware reset timer off (HW_WATCHDOG=${HW_WATCHDOG:-1}, /dev/watchdog $( [ -c "$WDEV" ] && echo present || echo missing))"
 fi
+
+# Part 2: ask the kernel to reboot itself (after 20 s) when it detects its own
+# lockup, instead of sitting there frozen. Knobs this kernel lacks are skipped.
+armed=""
+knob() { [ -w "/proc/sys/kernel/$1" ] && echo "$2" 2>/dev/null > "/proc/sys/kernel/$1" && armed="$armed $1=$(cat "/proc/sys/kernel/$1")"; }
+if [ "${PANIC_REBOOT:-1}" = 1 ]; then
+  knob panic 20; knob panic_on_oops 1
+  knob softlockup_panic 1; knob hardlockup_panic 1; knob panic_on_rcu_stall 1
+  knob hung_task_timeout_secs 300; knob hung_task_panic 1
+fi
+log "kernel self-reboot:${armed:- none available}"
+
+# Part 3: keep a wake-up alarm 15 min ahead. If the "freeze" is really the
+# Kindle asleep, the alarm wakes it and the gap shows up in the log.
+alarm() {
+  for r in /sys/class/rtc/rtc1 /sys/class/rtc/rtc0; do
+    [ -w "$r/wakealarm" ] || continue
+    echo 0 2>/dev/null > "$r/wakealarm"
+    echo +900 2>/dev/null > "$r/wakealarm" && return 0
+  done
+}
+
+# One snapshot per start of what this Kindle offers, plus any crash record
+# the kernel kept from before the reboot.
+{
+  echo "--- $(date)"; uname -a; cat /proc/cmdline
+  echo "--- watchdog"; ls -l /dev/*dog* /sys/class/watchdog 2>&1; grep -i dog /proc/misc
+  find /lib/modules -name '*wdt*' -o -name '*softdog*' 2>/dev/null
+  zcat /proc/config.gz 2>/dev/null | grep -E 'WATCHDOG|WDT|HUNG_TASK|LOCKUP|PSTORE|RAMOOPS|WAKELOCK'
+  echo "--- knobs"; grep . /proc/sys/kernel/*panic* /proc/sys/kernel/hung* 2>/dev/null
+  echo "--- power"; cat /sys/power/state /sys/power/wake_lock 2>&1; ls /sys/class/rtc
+  echo "--- last crash"; ls -l /sys/fs/pstore /proc/last_kmsg 2>&1; tail -c 20000 /proc/last_kmsg 2>/dev/null
+  for f in /sys/fs/pstore/*; do [ -f "$f" ] && { echo "== $f"; tail -c 20000 "$f"; }; done
+  echo "--- dmesg"; dmesg | tail -60
+} > /tmp/dashboard-system.txt 2>&1
+( mkdir -p "$DIR/logs"; [ -f "$DIR/logs/system.txt" ] && mv -f "$DIR/logs/system.txt" "$DIR/logs/system-prev.txt"
+  cp /tmp/dashboard-system.txt "$DIR/logs/system.txt"; sync ) </dev/null >/dev/null 2>&1 &
 
 # All descendants of a pid (busybox has no pgrep -P everywhere).
 kids() {
@@ -68,9 +111,22 @@ while :; do
   now=$(date +%s)
   gap=$((now - last)); last=$now
   # We were suspended or the clock jumped: give the loop a fresh start.
-  if [ "$gap" -gt $((EVERY * 3)) ] || [ "$gap" -lt 0 ]; then touch "$ALIVE"; continue; fi
+  if [ "$gap" -gt $((EVERY * 3)) ] || [ "$gap" -lt 0 ]; then
+    log "time jumped ${gap}s (was asleep, or the clock was set)"
+    touch "$ALIVE"; continue
+  fi
   [ -d /tmp/dashboard.starting ] && continue
   q=$(cat /tmp/dashboard.quiet 2>/dev/null); [ -n "$q" ] && [ "$now" -lt "$q" ] && continue
+  [ $((now - ${armed_at:-0})) -ge 300 ] && { alarm; armed_at=$now; }
+  # Part 4: planned nightly reboot in the 3 am hour (NIGHTLY_REBOOT=0 turns it
+  # off). Only when autostart is installed, so the dashboard comes back.
+  if [ "${NIGHTLY_REBOOT:-1}" = 1 ] && [ "$(date +%H)" = 03 ] \
+     && [ "$(cut -d. -f1 /proc/uptime)" -gt 21600 ] \
+     && [ -f /etc/upstart/dashboard-autostart.conf ]; then
+    log "nightly reboot"
+    sh "$RUN/flush.sh" </dev/null >/dev/null 2>&1 &
+    sleep 15; reboot; sleep 90; reboot -f; sleep 60
+  fi
   seen=$(date -r "$ALIVE" +%s 2>/dev/null || echo "$now")
   age=$((now - seen))
   if [ "$age" -lt "$STALE" ]; then
