@@ -770,12 +770,14 @@ def thanksgiving_week(day):
 
 
 def pick_quote(t):
-    """A different quote each 15 minutes; the order is reshuffled every day."""
+    """A different quote each 15 minutes. The whole list is shown once, in
+    random order, before any quote comes around again."""
     import random
     theme = "gratitude" if thanksgiving_week(t.date()) else "uplifting"
     pool = list(QUOTES[theme])
-    random.Random(t.date().toordinal()).shuffle(pool)
-    return theme, pool[(t.hour * 4 + t.minute // 15) % len(pool)]
+    cycle, i = divmod(t.date().toordinal() * 96 + t.hour * 4 + t.minute // 15, len(pool))
+    random.Random(cycle).shuffle(pool)
+    return theme, pool[i]
 
 
 def wrap(d, text, f, maxw):
