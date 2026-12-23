@@ -22,39 +22,46 @@ echo $$ > "$WDPID"
 
 log() { echo "$(date) watchdog: $*" >> "$LOG"; }
 
-# Freeze recovery, part 1: hardware reset timer, on Kindles that expose one
-# (this PW4 has no /dev/watchdog; try the usual drivers first). A feeder pets
-# it every 5 s, but only while this script's main loop is moving (BEAT, in
-# uptime seconds so a clock fix can't trip it). HW_WATCHDOG=0 turns it off.
-WDEV=/dev/watchdog
-if [ ! -c "$WDEV" ]; then
-  modprobe imx2_wdt 2>/dev/null || modprobe softdog 2>/dev/null
-  if [ ! -c "$WDEV" ] && grep -q "130 watchdog" /proc/misc 2>/dev/null; then
-    WDEV=/tmp/watchdog.dev; [ -c "$WDEV" ] || mknod "$WDEV" c 10 130 2>/dev/null
-  fi
-fi
+# Freeze recovery, part 1: reset timers. This PW4 has two (the i.MX chip's own
+# and a kernel software one); which number is which isn't fixed, so arm both.
+# A feeder per timer pets it every 5 s, but only while this script's main loop
+# is moving (BEAT, in uptime seconds so a clock fix can't trip it).
+# HW_WATCHDOG=0 in config.sh turns this off.
+# One-time test: put a file named RESETTEST in the dashboard folder. Three
+# minutes after the next start the petting stops, as in a real freeze; the
+# Kindle should reboot itself about a minute later.
+modprobe imx2_wdt 2>/dev/null; modprobe softdog 2>/dev/null
+HOLD=/tmp/dashboard-wd.hold; rm -f "$HOLD"
 BEAT=/tmp/dashboard-wd.beat
 beat() { cut -d. -f1 /proc/uptime > "$BEAT"; }
 beat
-if [ "${HW_WATCHDOG:-1}" = 1 ] && [ -c "$WDEV" ]; then
-  (
-    trap '' HUP TERM INT
-    exec 3>"$WDEV" || exit 1
-    while :; do
-      b=$(cat "$BEAT" 2>/dev/null); u=$(cut -d. -f1 /proc/uptime)
-      [ $(( u - ${b:-0} )) -lt 300 ] && printf . >&3
-      sleep 5
-    done
-  ) 2>/dev/null &
-  feeder=$!
-  sleep 2
-  if kill -0 "$feeder" 2>/dev/null; then
-    log "hardware reset timer armed (feeder pid $feeder)"
-  else
-    log "hardware reset timer unavailable (/dev/watchdog busy or not permitted)"
-  fi
-else
-  log "hardware reset timer off (HW_WATCHDOG=${HW_WATCHDOG:-1}, /dev/watchdog $( [ -c "$WDEV" ] && echo present || echo missing))"
+feed() {
+  trap '' HUP TERM INT
+  exec 3>"$1" || exit 1
+  while :; do
+    b=$(cat "$BEAT" 2>/dev/null); u=$(cut -d. -f1 /proc/uptime)
+    [ ! -f "$HOLD" ] && [ $(( u - ${b:-0} )) -lt 300 ] && printf . >&3
+    sleep 5
+  done
+}
+fed=""
+if [ "${HW_WATCHDOG:-1}" = 1 ]; then
+  devs=$(ls /dev/watchdog[0-9]* 2>/dev/null); [ -n "$devs" ] || devs=/dev/watchdog
+  for w in $devs; do
+    [ -c "$w" ] || continue
+    feed "$w" 2>/dev/null &
+    fp=$!; sleep 2
+    if kill -0 "$fp" 2>/dev/null; then fed="$fed ${w##*/}"
+    else log "reset timer ${w##*/} unavailable (busy?)"; fi
+  done
+fi
+log "reset timers armed:${fed:- none}"
+# Delete the marker first: if that fails, skip the test so it can't repeat.
+if [ -n "$fed" ] && [ -f "$DIR/RESETTEST" ] && rm -f "$DIR/RESETTEST" && sync && [ ! -f "$DIR/RESETTEST" ]; then
+  log "reset test: petting stops in 3 min; expect a reboot about 1 min later"
+  ( trap '' HUP TERM INT; sleep 170; log "reset test: petting stopped"
+    sh "$RUN/flush.sh"; : > "$HOLD"; sleep 240; rm -f "$HOLD"
+    log "reset test FAILED: no reboot after 4 min" ) </dev/null >/dev/null 2>&1 &
 fi
 
 # Part 2: ask the kernel to reboot itself (after 20 s) when it detects its own
@@ -85,6 +92,7 @@ alarm() {
   echo "--- watchdog"; ls -l /dev/*dog* /sys/class/watchdog 2>&1; grep -i dog /proc/misc
   find /lib/modules -name '*wdt*' -o -name '*softdog*' 2>/dev/null
   zcat /proc/config.gz 2>/dev/null | grep -E 'WATCHDOG|WDT|HUNG_TASK|LOCKUP|PSTORE|RAMOOPS|WAKELOCK'
+  dmesg | grep -iE 'wdog|wdt|watchdog|softdog'
   echo "--- knobs"; grep . /proc/sys/kernel/*panic* /proc/sys/kernel/hung* 2>/dev/null
   echo "--- power"; cat /sys/power/state /sys/power/wake_lock 2>&1; ls /sys/class/rtc
   echo "--- last crash"; ls -l /sys/fs/pstore /proc/last_kmsg 2>&1; tail -c 20000 /proc/last_kmsg 2>/dev/null
