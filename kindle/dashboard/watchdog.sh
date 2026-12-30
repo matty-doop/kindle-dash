@@ -40,7 +40,12 @@ feed() {
   exec 3>"$1" || exit 1
   while :; do
     b=$(cat "$BEAT" 2>/dev/null); u=$(cut -d. -f1 /proc/uptime)
-    [ ! -f "$HOLD" ] && [ $(( u - ${b:-0} )) -lt 300 ] && printf . >&3
+    # On battery the Kindle sleeps most of the time, so BEAT goes stale without
+    # anything being wrong: keep petting until the expected quiet time is over.
+    q=$(cat /tmp/dashboard.quiet 2>/dev/null)
+    if [ ! -f "$HOLD" ]; then
+      if [ $(( u - ${b:-0} )) -lt 300 ] || [ "$(date +%s)" -lt "${q:-0}" ]; then printf . >&3; fi
+    fi
     sleep 5
   done
 }
@@ -145,6 +150,9 @@ while :; do
     continue
   fi
 
+  # Say so on screen too: if a frozen screen does NOT show this line, the whole
+  # Kindle stopped, not just the dashboard.
+  ( "$RUN/fbink" -q -m -h -y -2 -S 3 " Stuck - restarting ($(date +%H:%M)) " ) </dev/null >/dev/null 2>&1 &
   pid=$(cat "$PIDF" 2>/dev/null)
   stuck=$(ps -ef 2>/dev/null | awk -v p="$pid" '$3 == p { printf "%s ", $0 }' | tr -s ' ' | cut -c1-300)
   log "no tick for ${age}s - restarting dashboard (pid $pid; children: ${stuck:-none})"

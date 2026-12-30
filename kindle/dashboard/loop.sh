@@ -445,10 +445,10 @@ draw_battery() {
   case "$bstat" in
     Charging) txt="Charging ${bcap}%" ;;
     Full)     txt="Charged ${bcap}%" ;;
-    *)        txt="Battery ${bcap}%" ;;
+    *)        txt="NOT PLUGGED IN - battery ${bcap}%" ;;
   esac
   [ "$1" != force ] && [ "$txt" = "$batt_drawn" ] && return 0
-  "$FBINK" -q -C GRAY4 -t regular="$BATT_FONT",px=28,top=1392,bottom=8,left=-300,right=56,padding=BOTH \
+  "$FBINK" -q -C GRAY4 -t regular="$BATT_FONT",px=28,top=1392,bottom=8,left=-520,right=56,padding=BOTH \
     "$txt" >/dev/null 2>&1 && batt_drawn=$txt
 }
 
@@ -786,6 +786,7 @@ while true; do
   [ $(( $(date +%s) - ${last_flush:-0} )) -ge 600 ] && flush_log
   choose_mode
   if [ "$MODE" = "awake" ]; then
+    rm -f /tmp/dashboard.quiet
     # Hold a kernel wake lock on the charger so nothing else can suspend us.
     [ -w /sys/power/wake_lock ] && echo dashboard 2>/dev/null > /sys/power/wake_lock
     tick
