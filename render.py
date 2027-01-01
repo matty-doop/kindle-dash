@@ -670,18 +670,8 @@ def render_weather(now, wx, errors, alerts=(), updated=None):
     updated = updated or now
     alerts = [a for a in alerts if not a.get("until") or a["until"] > now]
 
-    # Header (same geometry as before: the clock overlay covers x 56-548, y 30-146)
-    d.text((M, 40), now.strftime("%A"), font=font("Bold", 84), fill=BLACK)
-    d.text((M, 148), now.strftime("%A, %b ") + str(now.day), font=font("Medium", 40), fill=DARK)
-    if wx and wx["daily"].get("sunrise"):
-        rise = dt.datetime.fromisoformat(wx["daily"]["sunrise"][0])
-        sset = dt.datetime.fromisoformat(wx["daily"]["sunset"][0])
-        d.text((W - M, 52), "Sunrise", font=font("SemiBold", 30), fill=MID, anchor="ra")
-        d.text((W - M, 86), fmt_time(rise), font=font("Bold", 48), fill=BLACK, anchor="ra")
-        d.text((W - M, 150), "Sunset", font=font("SemiBold", 30), fill=MID, anchor="ra")
-        d.text((W - M, 184), fmt_time(sset), font=font("Bold", 48), fill=BLACK, anchor="ra")
+    draw_header(d, now, wx)
     y = 250
-    d.line([M, y, W - M, y], fill=BLACK, width=4)
     y = draw_alerts(d, alerts, y)
 
     footer_top = H - 74
@@ -769,15 +759,53 @@ def thanksgiving_week(day):
     return tg - dt.timedelta(days=4) <= day <= tg + dt.timedelta(days=3)
 
 
+def christmas_season(day):
+    """The weeks around Christmas and New Year: Dec 20 through Jan 3."""
+    return (day.month, day.day) >= (12, 20) or (day.month, day.day) <= (1, 3)
+
+
 def pick_quote(t):
-    """A different quote each 15 minutes. The whole list is shown once, in
-    random order, before any quote comes around again."""
+    """(theme, [text, source]) for this 15-minute slot.
+
+    Thanksgiving week: gratitude quotes. Dec 20 - Jan 3: Christmas quotes, with
+    New Year ones mixed in from Dec 29. Otherwise one Book of Mormon verse per
+    day, shown from :00 and :30, alternating with uplifting quotes. Each list is
+    shown once, in random order, before anything in it comes around again."""
     import random
-    theme = "gratitude" if thanksgiving_week(t.date()) else "uplifting"
-    pool = list(QUOTES[theme])
-    cycle, i = divmod(t.date().toordinal() * 96 + t.hour * 4 + t.minute // 15, len(pool))
+    day, quarter = t.date(), t.minute // 15
+    slot = day.toordinal() * 96 + t.hour * 4 + quarter
+    if thanksgiving_week(day):
+        theme = "gratitude"
+        pool = list(QUOTES[theme])
+    elif christmas_season(day):
+        theme = "christmas"
+        pool = list(QUOTES[theme])
+        if day.month == 1 or day.day >= 29:
+            pool += QUOTES["newyear"]
+    elif quarter % 2 == 0:
+        theme, slot = "scripture", day.toordinal()
+        pool = list(QUOTES[theme])
+    else:
+        theme, slot = "uplifting", slot // 2
+        pool = list(QUOTES[theme])
+    cycle, i = divmod(slot, len(pool))
     random.Random(cycle).shuffle(pool)
     return theme, pool[i]
+
+
+def draw_header(d, now, wx=None):
+    """Top band, the same on both pages. The Kindle draws its big live clock
+    over x 56-736, y 4-248 (loop.sh draw_clock); the weekday printed there only
+    shows when there is no clock (on battery)."""
+    d.text((M, 40), now.strftime("%A"), font=font("Bold", 84), fill=BLACK)
+    x = W - M
+    d.text((x, 22), now.strftime("%A"), font=font("Bold", 46), fill=BLACK, anchor="ra")
+    d.text((x, 78), now.strftime("%b ") + str(now.day), font=font("Bold", 46), fill=BLACK, anchor="ra")
+    if wx and wx["daily"].get("sunrise"):
+        for yy, lab, key in ((148, "Rise", "sunrise"), (194, "Set", "sunset")):
+            tm = fmt_time(dt.datetime.fromisoformat(wx["daily"][key][0]))
+            d.text((x, yy), f"{lab} {tm}", font=font("SemiBold", 34), fill=DARK, anchor="ra")
+    d.line([M, 250, W - M, 250], fill=BLACK, width=4)
 
 
 def wrap(d, text, f, maxw):
@@ -792,17 +820,19 @@ def wrap(d, text, f, maxw):
     return lines + ([line] if line else [])
 
 
+LABELS = {"gratitude": "Thanksgiving week", "christmas": "Merry Christmas & Happy New Year",
+          "scripture": "Verse of the day", "uplifting": "Something to think about"}
+
+
 def render_quote(t):
     img = Image.new("L", (W, H), WHITE)
     d = ImageDraw.Draw(img)
     theme, (text, source) = pick_quote(t)
-    label = "Thanksgiving week" if theme == "gratitude" else "Something to think about"
+    draw_header(d, t)
+    d.text((M, 276), LABELS[theme].upper(), font=font("Bold", 30), fill=MID)
 
-    d.text((M, 64), label.upper(), font=font("Bold", 30), fill=MID)
-    d.line([M, 116, W - M, 116], fill=BLACK, width=3)
-
-    # Largest size that fits the space between the rules.
-    maxw, top, bottom = W - 2 * M - 20, 230, H - 260
+    # Largest size that fits under the label.
+    maxw, top, bottom = W - 2 * M - 20, 400, H - 60
     for size in range(84, 39, -4):
         f = ImageFont.truetype(str(FONT_DIR / "Inter-MediumItalic.otf"), size)
         lines = wrap(d, text, f, maxw)
@@ -811,14 +841,11 @@ def render_quote(t):
             break
     block = len(lines) * lh + 130
     y = top + (bottom - top - block) // 2
-    d.text((M - 6, y - 150), "\u201c", font=font("Bold", 220), fill=LIGHT)
+    d.text((M - 6, y - 120), "\u201c", font=font("Bold", 180), fill=LIGHT)
     for ln in lines:
         d.text((M + 10, y), ln, font=f, fill=BLACK)
         y += lh
     d.text((W - M, y + 50), "\u2014 " + source, font=font("SemiBold", 44), fill=DARK, anchor="ra")
-
-    d.line([M, H - 104, W - M, H - 104], fill=LIGHT, width=2)
-    d.text((M, H - 84), t.strftime("%A, %B ") + str(t.day), font=font("Medium", 32), fill=MID)
     return img
 
 

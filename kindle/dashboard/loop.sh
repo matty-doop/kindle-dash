@@ -455,15 +455,20 @@ draw_battery() {
 # The clock covers the weekday the renderer draws top-left (the date line below
 # repeats the weekday). Only on the charger: on battery it would go stale.
 draw_clock() {
-  [ "$CLOCK" = 1 ] && [ "$page" = main ] && [ "$state" = ok ] && [ "$bstat" != Discharging ] \
+  [ "$CLOCK" = 1 ] && [ "$page" != flights ] && [ "$state" = ok ] && [ "$bstat" != Discharging ] \
     && [ -n "$FBINK" ] && [ -f "$CLOCK_FONT" ] || return 0
   h=$(num "$(date +%H)"); mm=$(date +%M)
   ap=am; [ "$h" -ge 12 ] && ap=pm
   h=$((h % 12)); [ "$h" = 0 ] && h=12
   txt="$h:$mm $ap"
   [ "$1" != force ] && [ "$txt" = "$clock_drawn" ] && return 0
-  "$FBINK" -q -t regular="$CLOCK_FONT",px=96,top=30,bottom=1302,left=56,right=524,padding=BOTH \
-    "$txt" >/dev/null 2>&1 && clock_drawn=$txt
+  # am/pm sits beside the digits at a fixed spot; redrawn only when it changes.
+  if [ "$1" = force ] || [ "${clock_drawn##* }" != "$ap" ]; then
+    "$FBINK" -q -t regular="$CLOCK_FONT",px=48,top=134,bottom=1244,left=616,right=336,padding=BOTH \
+      "$ap" >/dev/null 2>&1
+  fi
+  "$FBINK" -q -t regular="$CLOCK_FONT",px=190,top=4,bottom=1200,left=56,right=456,padding=BOTH \
+    "$h:$mm" >/dev/null 2>&1 && clock_drawn=$txt
 }
 
 show_main() {
@@ -602,7 +607,7 @@ page_for_now() {
 
 show_page() {
   case "$1" in
-    quote) page=quote; draw_png "$QPNG" ;;
+    quote) page=quote; draw_png "$QPNG"; draw_clock force ;;
     flights) draw_flights ;;
     *) show_main ;;
   esac
