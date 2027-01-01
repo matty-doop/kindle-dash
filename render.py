@@ -768,8 +768,7 @@ def pick_quote(t):
     """(theme, [text, source]) for this 15-minute slot.
 
     Thanksgiving week: gratitude quotes. Dec 20 - Jan 3: Christmas quotes, with
-    New Year ones mixed in from Dec 29. Otherwise one Book of Mormon verse per
-    day, shown from :00 and :30, alternating with uplifting quotes. Each list is
+    New Year ones mixed in from Dec 29. Otherwise uplifting quotes. Each list is
     shown once, in random order, before anything in it comes around again."""
     import random
     day, quarter = t.date(), t.minute // 15
@@ -782,15 +781,24 @@ def pick_quote(t):
         pool = list(QUOTES[theme])
         if day.month == 1 or day.day >= 29:
             pool += QUOTES["newyear"]
-    elif quarter % 2 == 0:
-        theme, slot = "scripture", day.toordinal()
-        pool = list(QUOTES[theme])
     else:
-        theme, slot = "uplifting", slot // 2
+        theme = "uplifting"
         pool = list(QUOTES[theme])
     cycle, i = divmod(slot, len(pool))
     random.Random(cycle).shuffle(pool)
     return theme, pool[i]
+
+
+def verse_of_day(day):
+    """("scripture", [text, reference]), or None in the holiday weeks. The
+    Kindle alternates this page with the quote page."""
+    import random
+    if thanksgiving_week(day) or christmas_season(day):
+        return None
+    pool = list(QUOTES["scripture"])
+    cycle, i = divmod(day.toordinal(), len(pool))
+    random.Random(cycle).shuffle(pool)
+    return "scripture", pool[i]
 
 
 def draw_header(d, now, wx=None):
@@ -824,10 +832,10 @@ LABELS = {"gratitude": "Thanksgiving week", "christmas": "Merry Christmas & Happ
           "scripture": "Verse of the day", "uplifting": "Something to think about"}
 
 
-def render_quote(t):
+def render_quote(t, item=None):
     img = Image.new("L", (W, H), WHITE)
     d = ImageDraw.Draw(img)
-    theme, (text, source) = pick_quote(t)
+    theme, (text, source) = item or pick_quote(t)
     draw_header(d, t)
     d.text((M, 276), LABELS[theme].upper(), font=font("Bold", 30), fill=MID)
 
@@ -947,6 +955,11 @@ def main():
         ferr = errors + (["weather failed"] if wx and not fwx and "weather failed" not in errors else [])
         page(t, fwx, ferr, now).save(out.with_name(f"{out.stem}-{stamp}.png"), optimize=True)
         render_quote(t).save(out.with_name(f"{out.stem}-q-{stamp}.png"), optimize=True)
+    for k in range(2):
+        t = now + dt.timedelta(days=k)
+        verse = verse_of_day(t.date())
+        if verse:
+            render_quote(t, verse).save(out.with_name(f"{out.stem}-v-{t:%Y%m%d}.png"), optimize=True)
     print("wrote 97 dashboard frames + 97 quote pages")
 
 

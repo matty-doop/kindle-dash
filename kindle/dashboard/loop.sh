@@ -120,6 +120,9 @@ PAGES="${PAGES:-main:30 quote:30}"
 TICK="${TICK:-15}"                # how often to wake while on the charger (s)
 CLOCK_FONT="$DIR/fonts/Inter-Bold.otf"
 QPNG=/tmp/dashboard-quote.png
+VPNG=/tmp/dashboard-verse.png      # verse of the day; absent in holiday weeks
+VETAG=/tmp/dashboard-verse.etag
+vday=""; last_shown=""
 QETAG=/tmp/dashboard-quote.etag
 page=main                         # what's on screen: main | quote
 clock_drawn=""
@@ -489,6 +492,31 @@ fetch_quote() {
     rm -f "${QPNG}.tmp"
     [ "$qc" = "404" ] && rm -f "$QPNG"   # no quote for now: skip the page
   fi
+  fetch_verse
+}
+
+# One verse page per day. The quote page alternates between it and the quote.
+fetch_verse() {
+  td=$(date +%Y%m%d)
+  [ "$vday" = "$td" ] || { rm -f "$VPNG" "$VETAG"; vday=$td; }
+  vc=$(curl -s -o "${VPNG}.tmp" -w "%{http_code}" --max-time "$CURL_TIMEOUT" \
+         --etag-compare "$VETAG" --etag-save "$VETAG" "${URL%.png}-v-$td.png" 2>/dev/null)
+  if [ "$vc" = "200" ] && [ -s "${VPNG}.tmp" ]; then
+    mv "${VPNG}.tmp" "$VPNG"
+  else
+    rm -f "${VPNG}.tmp"
+    [ "$vc" = "404" ] && rm -f "$VPNG" "$VETAG"
+  fi
+}
+
+show_quote() {
+  page=quote
+  if [ -s "$VPNG" ] && [ "$last_shown" != verse ]; then
+    last_shown=verse; draw_png "$VPNG"
+  else
+    last_shown=quote; draw_png "$QPNG"
+  fi
+  draw_clock force
 }
 
 # ---- frontlight schedule (on the charger) --------------------------------------
@@ -607,7 +635,7 @@ page_for_now() {
 
 show_page() {
   case "$1" in
-    quote) page=quote; draw_png "$QPNG"; draw_clock force ;;
+    quote) show_quote ;;
     flights) draw_flights ;;
     *) show_main ;;
   esac
